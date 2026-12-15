@@ -9,7 +9,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
+#include "csp/arch/csp_time.h"
 #include "csp/csp.h"
 #include "csp/csp_rtable.h"
 #include "csp/interfaces/csp_if_zmqhub.h"
@@ -350,7 +352,11 @@ int csp_sfp_recv_fp(csp_conn_t *conn, void **dataout, int *datasize, uint32_t ti
 {
   (void) conn;
   (void) timeout;
-  (void) first_packet;
+
+  /* Like libcsp, take ownership of the first fragment the caller read. */
+  if (first_packet != NULL) {
+    csp_buffer_free(first_packet);
+  }
 
   *dataout = NULL;
   *datasize = 0;
@@ -369,6 +375,13 @@ int csp_sfp_recv_fp(csp_conn_t *conn, void **dataout, int *datasize, uint32_t ti
   sfp_loopback.pending = 0;
 
   return CSP_ERR_NONE;
+}
+
+uint32_t csp_get_ms(void)
+{
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint32_t) ((uint64_t) ts.tv_sec * 1000u + (uint64_t) ts.tv_nsec / 1000000u);
 }
 
 void csp_free(void *ptr)
