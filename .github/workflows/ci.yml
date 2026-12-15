@@ -17,7 +17,9 @@ jobs:
   # Job 1: Code formatting and style checks
   code-quality:
     name: Code Quality Checks
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is now 26.04, whose image ships a broken
+    # packages.microsoft.com apt source (403), so apt-get update fails.
+    runs-on: ubuntu-24.04
     
     steps:
       - name: Checkout code
@@ -83,7 +85,9 @@ jobs:
   # Job 2: Build and unit tests
   build-and-test:
     name: Build and Unit Tests
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is now 26.04, whose image ships a broken
+    # packages.microsoft.com apt source (403), so apt-get update fails.
+    runs-on: ubuntu-24.04
     
     strategy:
       matrix:
@@ -313,7 +317,9 @@ jobs:
   # Job 2e: Rust bindings and the picoD3TN patch
   rust-picod3tn:
     name: Rust Bindings and picoD3TN Patch
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is now 26.04, whose image ships a broken
+    # packages.microsoft.com apt source (403), so apt-get update fails.
+    runs-on: ubuntu-24.04
 
     env:
       CSP_REPO_DIR: /tmp/libcsp-pic

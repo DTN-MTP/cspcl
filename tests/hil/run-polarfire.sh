@@ -79,7 +79,8 @@ fail() {
     FAILURES+=("$*")
 }
 
-# shellcheck disable=SC2329
+# Only run through the EXIT trap: shellcheck 0.9 reports SC2317, 0.10+ SC2329.
+# shellcheck disable=SC2317,SC2329
 cleanup() {
     local host
     step "Cleanup"
