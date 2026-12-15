@@ -5,6 +5,8 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main, develop ]
+  # Manual runs, e.g. to rerun the hardware tests on the PolarFire boards
+  workflow_dispatch:
 
 env:
   # Use docker buildkit for faster builds
@@ -258,7 +260,57 @@ jobs:
           name: picod3tn-riscv64
           path: build-riscv64/picod3tn/
 
-  # Job 2d: Rust bindings and the picoD3TN patch
+  # Job 2d: Hardware tests on the two PolarFire SoC boards
+  hil-polarfire:
+    name: Hardware Tests (PolarFire SoC)
+    # Self-hosted runner on the Raspberry Pi that reaches both boards over
+    # ssh (pf1, pf2). This repo is public: never run code from a fork's pull
+    # request on it.
+    runs-on: [self-hosted, polarfire]
+    needs: [build-riscv64, build-picod3tn-riscv64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # One pair of boards: runs wait for each other, none is cancelled midway.
+    concurrency:
+      group: polarfire-hil
+      cancel-in-progress: false
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download cspcl riscv64 build
+        uses: actions/download-artifact@v4
+        with:
+          name: cspcl-riscv64
+          path: hil-artifacts/cspcl-riscv64
+
+      - name: Download picoD3TN riscv64 build
+        uses: actions/download-artifact@v4
+        with:
+          name: picod3tn-riscv64
+          path: hil-artifacts/picod3tn-riscv64
+
+      - name: Run unit and interop tests on the boards
+        env:
+          RUN_ID: run-${{ github.run_id }}-${{ github.run_attempt }}
+          LOG_DIR: ${{ github.workspace }}/hil-logs
+        run: |
+          ./tests/hil/run-polarfire.sh \
+            hil-artifacts/cspcl-riscv64 \
+            hil-artifacts/picod3tn-riscv64
+
+      - name: Upload hardware test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hil-polarfire-logs
+          path: hil-logs/
+          if-no-files-found: ignore
+
+  # Job 2e: Rust bindings and the picoD3TN patch
   rust-picod3tn:
     name: Rust Bindings and picoD3TN Patch
     runs-on: ubuntu-latest

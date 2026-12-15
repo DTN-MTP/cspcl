@@ -43,7 +43,7 @@ Every node uses CSP port 10:
    basic.sh       basic.sh     integration.sh    basic.sh        cross.sh
 ```
 
-The picoD3TN scripts (`test-picod3tn-basic.sh`, `test-picod3tn-cross.sh`, `test-picod3tn-redelivery.sh`) share helpers from `lib-picod3tn.sh`.
+The picoD3TN scripts (`test-picod3tn-basic.sh`, `test-picod3tn-cross.sh`, `test-picod3tn-redelivery.sh`) share helpers from `lib-picod3tn.sh`. They reach the nodes with `docker exec` by default. With `PICOD3TN_BACKEND=ssh`, they reach them over ssh instead: `test-picod3tn-basic.sh` runs that way between two PolarFire SoC boards, see [`../hil/README.md`](../hil/README.md).
 
 ## Quick Start
 

@@ -3,6 +3,9 @@
 # test-picod3tn-basic.sh - Basic 2-node bundle transfer test for picoD3TN
 # Tests: picoD3TN Node E <-> picoD3TN Node F, in both directions
 #
+# Also runs on the PolarFire boards (tests/hil/run-polarfire.sh), with
+# PICOD3TN_BACKEND=ssh and NODE_E_CONTAINER/NODE_F_CONTAINER set to ssh hosts.
+#
 
 set -e
 
@@ -23,8 +26,8 @@ NODE_E_ID="dtn://e.dtn/"
 NODE_F_ID="dtn://f.dtn/"
 TEST_MESSAGE_1="Hello from picoD3TN Node E via CSPCL!"
 TEST_MESSAGE_2="Hello from picoD3TN Node F via CSPCL!"
-RECV_LOG="/var/run/picod3tn/picod3tn-recv.log"
-TIMEOUT=60
+RECV_LOG="${RECV_LOG:-/var/run/picod3tn/picod3tn-recv.log}"
+TIMEOUT="${TIMEOUT:-60}"
 
 # shellcheck disable=SC2329
 cleanup() {
@@ -42,8 +45,8 @@ if picod3tn_wait_ready "$NODE_E_CONTAINER" "$TIMEOUT" && \
     echo "✓ Both cspcl links are open"
 else
     echo "✗ FAILED: cspcl links not open after ${TIMEOUT}s"
-    docker logs --tail 20 "$NODE_E_CONTAINER"
-    docker logs --tail 20 "$NODE_F_CONTAINER"
+    picod3tn_logs "$NODE_E_CONTAINER" | tail -n 20
+    picod3tn_logs "$NODE_F_CONTAINER" | tail -n 20
     exit 1
 fi
 
@@ -82,10 +85,10 @@ else
     (( RECEIVED_2 == 1 )) || echo "✗ Bundle not received on Node E (F -> E)"
     echo ""
     echo "Node E logs (last 20 lines):"
-    docker logs --tail 20 "$NODE_E_CONTAINER"
+    picod3tn_logs "$NODE_E_CONTAINER" | tail -n 20
     echo ""
     echo "Node F logs (last 20 lines):"
-    docker logs --tail 20 "$NODE_F_CONTAINER"
+    picod3tn_logs "$NODE_F_CONTAINER" | tail -n 20
     echo ""
     echo "=================================================="
     echo "  TEST FAILED"
