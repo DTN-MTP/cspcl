@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <csp/arch/csp_time.h>
+
 #ifndef FREERTOS
 #include <time.h>
 #endif
@@ -737,12 +739,17 @@ cspcl_error_t cspcl_accept_conn(cspcl_t *cspcl, csp_conn_t **conn, uint8_t *src_
   return CSPCL_OK;
 }
 
+/* first_packet: the bundle's first fragment, already read from conn, or NULL
+ * to read it here. */
 static cspcl_error_t cspcl_recv_from_conn_timeout(csp_conn_t *conn, uint8_t *bundle, size_t *len,
                                                   uint8_t *src_addr, uint8_t *src_port,
                                                   uint8_t pkt_src_addr, uint8_t pkt_src_port,
-                                                  uint32_t timeout_ms)
+                                                  uint32_t timeout_ms, csp_packet_t *first_packet)
 {
   if (conn == NULL || bundle == NULL || len == NULL) {
+    if (first_packet != NULL) {
+      csp_buffer_free(first_packet);
+    }
     return CSPCL_ERR_INVALID_PARAM;
   }
 
@@ -753,7 +760,7 @@ static cspcl_error_t cspcl_recv_from_conn_timeout(csp_conn_t *conn, uint8_t *bun
   void *data = NULL;
   int datasize = 0;
 
-  int ret = csp_sfp_recv(conn, &data, &datasize, timeout_ms);
+  int ret = csp_sfp_recv_fp(conn, &data, &datasize, timeout_ms, first_packet);
 
   if (ret != CSP_ERR_NONE) {
     if (data != NULL) {
@@ -804,7 +811,7 @@ cspcl_error_t cspcl_recv_bundle_from_conn(csp_conn_t *conn, uint8_t *bundle, siz
                                           uint8_t pkt_src_addr, uint8_t pkt_src_port)
 {
   return cspcl_recv_from_conn_timeout(conn, bundle, len, src_addr, src_port, pkt_src_addr,
-                                      pkt_src_port, CSPCL_SFP_TIMEOUT_MS);
+                                      pkt_src_port, CSPCL_SFP_TIMEOUT_MS, NULL);
 }
 
 /**
@@ -871,78 +878,77 @@ cspcl_error_t cspcl_recv_bundle(cspcl_t *cspcl, uint8_t *bundle, size_t *len, ui
 
   size_t max_len = *len;
 
-  size_t live = 0;
-  for (size_t i = 0; i < CSPCL_RX_CONN_TABLE_SIZE; i++) {
-    if (cspcl->rx_conns[i].used) {
-      live++;
-    }
-  }
+  /* libcsp raises any non-zero read timeout on an RDP connection to the RDP
+   * connection timeout (10 s by default), so a blocking read on an idle
+   * inbound connection would hold this call, and new connections, that long.
+   * Live connections are therefore polled without blocking (libcsp leaves a
+   * timeout of 0 as is) and only read further once a first fragment is
+   * waiting; the rest of the time goes to accept(). A connection reset by its
+   * peer just stays idle, so it costs nothing; cspcl_rx_table_store() evicts
+   * it when the table is full. */
+  uint32_t start_ms = csp_get_ms();
+  uint32_t elapsed_ms = 0;
 
-  /* Poll for new inbound connections. With live connections to service we
-   * only poll briefly; otherwise accept() gets the whole timeout. Senders
-   * pool and reuse their outbound connection, so most bundles arrive on an
-   * already-accepted connection rather than a new one. */
-  uint32_t accept_timeout = timeout_ms;
-  if (live > 0) {
-    accept_timeout =
-        timeout_ms / 2 < CSPCL_RX_ACCEPT_POLL_MS ? timeout_ms / 2 : CSPCL_RX_ACCEPT_POLL_MS;
-  }
-
-  csp_conn_t *new_conn = NULL;
-  uint8_t new_src_addr = 0;
-  uint8_t new_src_port = 0;
-  cspcl_error_t accept_err =
-      cspcl_accept_conn(cspcl, &new_conn, &new_src_addr, &new_src_port, accept_timeout);
-  if (accept_err == CSPCL_OK) {
-    cspcl_rx_table_store(cspcl, new_conn, new_src_addr, new_src_port);
-    live = 0;
+  do {
+    size_t live = 0;
     for (size_t i = 0; i < CSPCL_RX_CONN_TABLE_SIZE; i++) {
       if (cspcl->rx_conns[i].used) {
         live++;
       }
     }
-  } else if (accept_err != CSPCL_ERR_TIMEOUT) {
-    *len = 0;
-    return accept_err;
-  }
 
-  if (live == 0) {
-    *len = 0;
-    return CSPCL_ERR_TIMEOUT;
-  }
-
-  /* Poll live connections for a bundle, splitting the remaining time
-   * between them. Round-robin start index keeps one busy peer from
-   * starving the others. */
-  uint32_t read_timeout = (timeout_ms - accept_timeout) / (uint32_t) live;
-  if (read_timeout < 50) {
-    read_timeout = 50;
-  }
-
-  size_t start = cspcl->rx_tick % CSPCL_RX_CONN_TABLE_SIZE;
-  for (size_t n = 0; n < CSPCL_RX_CONN_TABLE_SIZE; n++) {
-    size_t i = (start + n) % CSPCL_RX_CONN_TABLE_SIZE;
-    cspcl_rx_conn_entry_t *e = &cspcl->rx_conns[i];
-    if (!e->used) {
-      continue;
+    /* With live connections to service, accept() only polls briefly. */
+    uint32_t accept_timeout = timeout_ms - elapsed_ms;
+    if (live > 0 && accept_timeout > CSPCL_RX_ACCEPT_POLL_MS) {
+      accept_timeout = CSPCL_RX_ACCEPT_POLL_MS;
     }
 
-    *len = max_len;
-    cspcl_error_t recv_err = cspcl_recv_from_conn_timeout(e->conn, bundle, len, src_addr, src_port,
-                                                          e->src_addr, e->src_port, read_timeout);
-
-    if (recv_err == CSPCL_OK) {
-      e->last_active = ++cspcl->rx_tick;
-      return CSPCL_OK;
+    csp_conn_t *new_conn = NULL;
+    uint8_t new_src_addr = 0;
+    uint8_t new_src_port = 0;
+    cspcl_error_t accept_err =
+        cspcl_accept_conn(cspcl, &new_conn, &new_src_addr, &new_src_port, accept_timeout);
+    if (accept_err == CSPCL_OK) {
+      cspcl_rx_table_store(cspcl, new_conn, new_src_addr, new_src_port);
+    } else if (accept_err != CSPCL_ERR_TIMEOUT) {
+      *len = 0;
+      return accept_err;
     }
 
-    if (recv_err != CSPCL_ERR_TIMEOUT) {
-      /* Connection is broken - drop it; the peer will reconnect */
-      csp_close(e->conn);
-      e->conn = NULL;
-      e->used = false;
+    /* Round-robin start index keeps one busy peer from starving the others. */
+    size_t start = cspcl->rx_tick % CSPCL_RX_CONN_TABLE_SIZE;
+    for (size_t n = 0; n < CSPCL_RX_CONN_TABLE_SIZE; n++) {
+      size_t i = (start + n) % CSPCL_RX_CONN_TABLE_SIZE;
+      cspcl_rx_conn_entry_t *e = &cspcl->rx_conns[i];
+      if (!e->used) {
+        continue;
+      }
+
+      csp_packet_t *first_packet = csp_read(e->conn, 0);
+      if (first_packet == NULL) {
+        continue; /* Idle */
+      }
+
+      *len = max_len;
+      cspcl_error_t recv_err =
+          cspcl_recv_from_conn_timeout(e->conn, bundle, len, src_addr, src_port, e->src_addr,
+                                       e->src_port, CSPCL_SFP_TIMEOUT_MS, first_packet);
+
+      if (recv_err == CSPCL_OK) {
+        e->last_active = ++cspcl->rx_tick;
+        return CSPCL_OK;
+      }
+
+      if (recv_err != CSPCL_ERR_TIMEOUT) {
+        /* Connection is broken - drop it; the peer will reconnect */
+        csp_close(e->conn);
+        e->conn = NULL;
+        e->used = false;
+      }
     }
-  }
+
+    elapsed_ms = csp_get_ms() - start_ms;
+  } while (elapsed_ms < timeout_ms);
 
   *len = 0;
   return CSPCL_ERR_TIMEOUT;

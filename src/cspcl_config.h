@@ -74,7 +74,11 @@
 /** Time to wait for the receiver's application-level "bundle received" ack
  *  after a send. csp_sfp_send() only reports that data was queued locally,
  *  so without this wait a bundle sent to a dead peer is reported as
- *  delivered even though it never arrives. */
+ *  delivered even though it never arrives.
+ *  libcsp v1.6 raises any non-zero read timeout on an RDP connection to the
+ *  RDP connection timeout (csp_rdp_get_opt(), 10 s by default), so the wait
+ *  lasts at least that long, and a failed send (one reconnect retry) twice
+ *  that. The same applies to CSPCL_SFP_TIMEOUT_MS. */
 #ifndef CSPCL_ACK_TIMEOUT_MS
 #define CSPCL_ACK_TIMEOUT_MS 5000
 #endif
