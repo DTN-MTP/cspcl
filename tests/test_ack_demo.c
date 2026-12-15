@@ -25,7 +25,16 @@
 
 #define LOCAL_ADDR 1
 #define REMOTE_ADDR 1 /* Loopback to self for demo */
-#define CSP_PORT 10
+
+/* Each scenario uses its own CSP port. cspcl keeps its receive socket bound
+ * for the whole process (libcsp v1.6 cannot unbind a port), and libcsp
+ * accepts and buffers RDP connections even when nobody calls recv. On a
+ * shared port, scenario 3's receiver would first accept the connections that
+ * scenario 2 left behind, deliver their bundles, and only reach its own
+ * message once the sender had given up. */
+#define SCENARIO1_PORT 10
+#define SCENARIO2_PORT 11
+#define SCENARIO3_PORT 12
 
 /* ========================================================================== */
 /* Logging Helpers with Timestamps                                           */
@@ -160,7 +169,7 @@ static int demo_successful_delivery(void)
   cspcl_t cspcl = {0};
   cspcl.local_addr = LOCAL_ADDR;
   cspcl.iface_type = CSP_IFACE_LOOPBACK;
-  cspcl.csp_port = CSP_PORT;
+  cspcl.csp_port = SCENARIO1_PORT;
 
   if (cspcl_init(&cspcl) != CSPCL_OK) {
     log_error("Failed to initialize CSPCL");
@@ -190,7 +199,7 @@ static int demo_successful_delivery(void)
   uint8_t msg1[] = "Hello! Small message test.";
 
   log_info("SENDER: Sending %zu bytes to csp:%u...", sizeof(msg1), REMOTE_ADDR);
-  cspcl_error_t err = cspcl_send_bundle(&cspcl, msg1, sizeof(msg1), REMOTE_ADDR, CSP_PORT);
+  cspcl_error_t err = cspcl_send_bundle(&cspcl, msg1, sizeof(msg1), REMOTE_ADDR, SCENARIO1_PORT);
 
   if (err == CSPCL_OK) {
     log_success("SENDER: TX SUCCESS - Bundle ACK'd by receiver");
@@ -217,7 +226,7 @@ static int demo_successful_delivery(void)
   size_t num_fragments = (large_size + CSPCL_MAX_PAYLOAD - 1) / CSPCL_MAX_PAYLOAD;
   log_info("SENDER: Sending %zu bytes in %zu fragments...", large_size, num_fragments);
 
-  err = cspcl_send_bundle(&cspcl, msg2, large_size, REMOTE_ADDR, CSP_PORT);
+  err = cspcl_send_bundle(&cspcl, msg2, large_size, REMOTE_ADDR, SCENARIO1_PORT);
 
   if (err == CSPCL_OK) {
     log_success("SENDER: TX SUCCESS - All %zu fragments ACK'd", num_fragments);
@@ -258,7 +267,7 @@ static int demo_receiver_offline(void)
   cspcl_t cspcl = {0};
   cspcl.local_addr = LOCAL_ADDR;
   cspcl.iface_type = CSP_IFACE_LOOPBACK;
-  cspcl.csp_port = CSP_PORT;
+  cspcl.csp_port = SCENARIO2_PORT;
 
   if (cspcl_init(&cspcl) != CSPCL_OK) {
     log_error("Failed to initialize CSPCL");
@@ -277,7 +286,7 @@ static int demo_receiver_offline(void)
            REMOTE_ADDR);
   log_info("SENDER: Waiting for ACKs (timeout ~5 seconds)...");
 
-  cspcl_error_t err = cspcl_send_bundle(&cspcl, msg, sizeof(msg), REMOTE_ADDR, CSP_PORT);
+  cspcl_error_t err = cspcl_send_bundle(&cspcl, msg, sizeof(msg), REMOTE_ADDR, SCENARIO2_PORT);
 
   if (err == CSPCL_ERR_TIMEOUT) {
     log_error("SENDER: TX TIMEOUT - No ACKs received (receiver offline) ✗");
@@ -315,7 +324,7 @@ static int demo_receiver_goes_down(void)
   cspcl_t cspcl = {0};
   cspcl.local_addr = LOCAL_ADDR;
   cspcl.iface_type = CSP_IFACE_LOOPBACK;
-  cspcl.csp_port = CSP_PORT;
+  cspcl.csp_port = SCENARIO3_PORT;
 
   if (cspcl_init(&cspcl) != CSPCL_OK) {
     log_error("Failed to initialize CSPCL");
@@ -344,7 +353,7 @@ static int demo_receiver_goes_down(void)
   uint8_t msg1[] = "Message 1 - receiver is up";
 
   log_info("SENDER: Sending message 1...");
-  cspcl_error_t err = cspcl_send_bundle(&cspcl, msg1, sizeof(msg1), REMOTE_ADDR, CSP_PORT);
+  cspcl_error_t err = cspcl_send_bundle(&cspcl, msg1, sizeof(msg1), REMOTE_ADDR, SCENARIO3_PORT);
 
   if (err == CSPCL_OK) {
     log_success("SENDER: TX SUCCESS - Message 1 ACK'd");
@@ -367,7 +376,7 @@ static int demo_receiver_goes_down(void)
 
   log_info("SENDER: Sending message 2...");
   log_info("SENDER: Waiting for ACKs (receiver is offline)...");
-  err = cspcl_send_bundle(&cspcl, msg2, sizeof(msg2), REMOTE_ADDR, CSP_PORT);
+  err = cspcl_send_bundle(&cspcl, msg2, sizeof(msg2), REMOTE_ADDR, SCENARIO3_PORT);
 
   if (err == CSPCL_ERR_TIMEOUT) {
     log_error("SENDER: TX TIMEOUT - No ACKs (receiver went offline) ✗");
