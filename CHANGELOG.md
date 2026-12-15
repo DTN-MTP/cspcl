@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rust (breaking, `cspcl-sys` 0.4.0): `types::conn_pool_add_accepted`. It put inbound connections into the outbound pool under the peer's ephemeral port, where sends never reused them. The raw `unsafe fn conn_pool_add` remains.
 
 ### Fixed
+- CI: the `code-quality`, `build-and-test` and `rust-picod3tn` jobs run on `ubuntu-24.04` instead of `ubuntu-latest`. `ubuntu-latest` moved to Ubuntu 26.04, whose image has a `packages.microsoft.com` apt source that answers 403, so `apt-get update` failed before any dependency was installed.
 - Rust: `cspcl-sys` builds on targets where C `char` is unsigned (riscv64, aarch64). It wrote the ZMQ hub address and CAN interface name as `i8`, which only matched x86_64's bindings; it now uses `c_char`.
 - Docker: every node of the CAN stack now uses CSP port 10. The Unibo-BP daemon sends to its own port and the interop routes use port 10, so with ports 9 to 12 only uD3TN node B was reachable, and the Unibo-BP and cross-integration tests failed whenever the runner could load vcan.
 - Rust: a node could not accept or acknowledge inbound bundles while one of its own sends was waiting for an ack. Simultaneous sends between two nodes, and sends to self, timed out. Sends and accepts no longer share a lock.
