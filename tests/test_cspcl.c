@@ -13,6 +13,8 @@
 
 #include "cspcl.h"
 
+#include <csp/arch/csp_time.h>
+
 /* Failure injection flag exposed by csp_stub.c (stubs build only) */
 #ifdef USING_CSP_STUBS
 extern int g_csp_sfp_send_fail;
@@ -599,6 +601,65 @@ static int test_send_large_bundle(void)
   return 0;
 }
 
+#if !defined(FREERTOS) && !defined(USING_CSP_STUBS)
+/* Inbound connections reset by their peer must not hold up
+ * cspcl_recv_bundle(). libcsp raises a blocking read on an RDP connection to
+ * the RDP connection timeout (10 s), so each dead connection used to cost a
+ * receive call 10 s, and a new sender's ack wait expired before its bundle
+ * was read. */
+static int test_recv_not_stalled_by_dead_conns(void)
+{
+  cspcl_t cspcl = {0};
+  uint8_t bundle[] = "Bundle after two dead connections";
+  uint8_t recv_buf[64] = {0};
+  size_t len = sizeof(recv_buf);
+
+  cspcl.local_addr = 1;
+  cspcl.iface_type = CSP_IFACE_LOOPBACK;
+  cspcl.csp_port = CSPCL_PORT_BP;
+  ASSERT_EQ(cspcl_init(&cspcl), CSPCL_OK);
+
+  /* Two connections the receiver accepts, then closed by their peer. */
+  csp_conn_t *dead[2];
+  for (int i = 0; i < 2; i++) {
+    dead[i] = csp_connect(CSP_PRIO_NORM, cspcl.local_addr, CSPCL_PORT_BP, 1000, CSP_O_RDP);
+    ASSERT_NE(dead[i], NULL);
+  }
+  ASSERT_EQ(cspcl_recv_bundle(&cspcl, recv_buf, &len, NULL, NULL, 500), CSPCL_ERR_TIMEOUT);
+  for (int i = 0; i < 2; i++) {
+    csp_close(dead[i]);
+  }
+
+  recv_ctx_t ctx = {
+      .cspcl = &cspcl,
+      .buf = recv_buf,
+      .buf_len = sizeof(recv_buf),
+      .timeout_ms = 5000,
+      .err = CSPCL_ERR_TIMEOUT,
+      .received_len = 0,
+  };
+  pthread_t rx_thread;
+  ASSERT_EQ(pthread_create(&rx_thread, NULL, recv_bundle_thread, &ctx), 0);
+
+  uint32_t start_ms = csp_get_ms();
+  cspcl_error_t err =
+      cspcl_send_bundle(&cspcl, bundle, sizeof(bundle), cspcl.local_addr, CSPCL_PORT_BP);
+  uint32_t send_ms = csp_get_ms() - start_ms;
+
+  ASSERT_EQ(pthread_join(rx_thread, NULL), 0);
+  ASSERT_EQ(err, CSPCL_OK);
+  ASSERT_TRUE(send_ms < 5000);
+  ASSERT_EQ(ctx.err, CSPCL_OK);
+  ASSERT_EQ(ctx.received_len, sizeof(bundle));
+  ASSERT_TRUE(memcmp(recv_buf, bundle, sizeof(bundle)) == 0);
+
+  cspcl_cleanup(&cspcl);
+
+  TEST_PASS();
+  return 0;
+}
+#endif
+
 /*===========================================================================*/
 /* Test: Constants                                                            */
 /*===========================================================================*/
@@ -667,6 +728,9 @@ static test_case_t tests[] = {
     {"test_send_bundle_ack_timeout", test_send_bundle_ack_timeout},
 #endif
     {"test_send_large_bundle", test_send_large_bundle},
+#if !defined(FREERTOS) && !defined(USING_CSP_STUBS)
+    {"test_recv_not_stalled_by_dead_conns", test_recv_not_stalled_by_dead_conns},
+#endif
 
     /* Constant tests */
     {"test_constants", test_constants},
