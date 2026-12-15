@@ -148,7 +148,7 @@ static void reset_pool(void)
     g_cspcl.conn_pool.entries[i].last_used = 0;
   }
 
-  g_cspcl.conn_pool.stats = (cspcl_conn_pool_stats_t){0};
+  memset(&g_cspcl.conn_pool.stats, 0, sizeof(g_cspcl.conn_pool.stats));
   g_cspcl.conn_pool.tick = 0;
 }
 
