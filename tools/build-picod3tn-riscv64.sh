@@ -51,8 +51,16 @@ export RUSTUP_TOOLCHAIN="${RUST_TOOLCHAIN:-stable}"
 # Marks a checkout this script created, the only kind it resets.
 STAMP=.cspcl-riscv64-build
 
+# True when PICOD3TN_DIR holds nothing but picod3tn/target: what a cargo
+# cache (Swatinem/rust-cache in CI) restores before this script runs.
+only_cached_target() {
+    [ ! -e "$PICOD3TN_DIR/.git" ] &&
+        [ -z "$(find "$PICOD3TN_DIR" -mindepth 1 -maxdepth 1 ! -name picod3tn -print -quit)" ] &&
+        [ -z "$(find "$PICOD3TN_DIR/picod3tn" -mindepth 1 -maxdepth 1 ! -name target -print -quit 2>/dev/null)" ]
+}
+
 fetch_picod3tn() {
-    if [ ! -e "$PICOD3TN_DIR" ]; then
+    if [ ! -e "$PICOD3TN_DIR" ] || only_cached_target; then
         mkdir -p "$PICOD3TN_DIR"
         git -C "$PICOD3TN_DIR" init -q
         git -C "$PICOD3TN_DIR" remote add origin https://gitlab.com/d3tn/picod3tn.git
